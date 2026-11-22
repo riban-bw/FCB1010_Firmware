@@ -70,11 +70,19 @@ $(OUT)/ctl_ram.c: src/ctl.c tools/ctl_ram.py | $(OUT)
 $(OUT)/ctl_ram.rel: $(OUT)/ctl_ram.c src/platform.h
 	$(SDCC) $(SDCCFLAGS) -c $< -o $@
 
-# Each link of the image is a new build: tools/bump_build.py adds one to the build
-# number in src/version_build.inc, then version.c is compiled with it and linked last.
-# No other rule depends on that file, so a make with nothing changed does not relink
-# or bump it.
+# Each successful build of the image is a new build: version.c is compiled with the next
+# build number (tools/bump_build.py --next) and linked last, the size is checked, and only
+# then is the number written to src/version_build.inc, so a failed build does not use one
+# up (a failed size check also deletes the linked image, so the next make links again).
+# No other rule depends on that file, so a make with nothing changed does not relink or
+# bump it.
+ifeq ($(BUILD_BUMP),1)
+BUILD_DEF = -DFW_VERSION_BUILD=$$(python3 -I tools/bump_build.py --next src/version_build.inc)
+endif
 $(OUT)/fcb1010.ihx: $(OBJS) src/version.c src/version.h src/platform.h $(RELINK)
+	$(SDCC) $(SDCCFLAGS) $(BUILD_DEF) -c src/version.c -o $(OUT)/version.rel
+	$(SDCC) $(SDCCFLAGS) $(OBJS) $(OUT)/version.rel -o $@ && \
+	$(MAKEBIN) -p $@ $(OUT)/size_check.bin && python3 -I tools/check_size.py $(OUT)/size_check.bin $(ROM_SIZE) || { rm -f $@; exit 1; }
 ifeq ($(BUILD_BUMP),1)
 	python3 -I tools/bump_build.py src/version_build.inc
 	rm -f $(UNBUMPED)
@@ -82,8 +90,6 @@ else
 	@echo "test build: build number not bumped"
 	touch $(UNBUMPED)
 endif
-	$(SDCC) $(SDCCFLAGS) -c src/version.c -o $(OUT)/version.rel
-	$(SDCC) $(SDCCFLAGS) $(OBJS) $(OUT)/version.rel -o $@
 
 # The linked code as a binary (makebin only emits the used bytes), then the size check
 # and the documentation hooks.

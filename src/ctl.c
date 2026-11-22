@@ -168,7 +168,7 @@ static const CODE uint8_t note_scale[STOMP_COUNT] = { NOTE_BANK_SCALE };
 static const CODE uint8_t bank_def[3] = {
     0, (uint8_t)(PCC_A_OF(PEDAL_CC_LIST) | (PEDAL_PICKUP_A << 7)), (uint8_t)(PCC_B_OF(PEDAL_CC_LIST) | (PEDAL_PICKUP_B << 7))
 };
-static const CODE uint8_t fw_version_dots[3]    = { 0x01, 0x05, 0x04 };
+static const CODE uint8_t fw_version_dots[4]    = { 0x01, 0x05, 0x05, 0x04 };
 // The "riban" scroll moves the strip ". riban ." (user's design) one place left per frame
 // across the display's three dots, left to right "+1.8.8.": bit 2 after the "1", bit 1
 // between the digits, bit 0 after the units. The leading dot comes in alone (two lead-in
@@ -234,13 +234,13 @@ static const CODE uint8_t scroll_dots[HAL_TEXT_SCROLL_FRAMES] = { 0x04, 0x00, 0x
 #error CONFIG_CHANGED_FLASH_MS is out of range
 #endif
 
-// Page 8 runs in 50ms steps, in ten segments, one per footswitch (user's design), each
-// shown from its start by a footswitch press:
+// Page 8 runs in 50ms steps, in eleven segments:
 //   0-4  the scroll frames " r", "ri", "ib", "ba", "an" (VER_SCROLL_STEPS each)
 //   5    "n ", then the trailing dot running off (VER_TAIL_FRAMES more frames)
-//   6-8  major, minor, build (VER_ITEM_STEPS each)
-//   9    a blank (VER_ITEM_STEPS), then the lead-in (VER_LEAD_FRAMES frames)
-// then the scroll again. Every LED is lit throughout.
+//   6-9  major, minor, patch, build (VER_ITEM_STEPS each), shown while footswitches 1-4
+//        are held (user's request)
+//   10   a blank (VER_ITEM_STEPS), then the lead-in (VER_LEAD_FRAMES frames)
+// then the scroll again.
 #define VER_STEP_MS          50
 #define VER_STEP_TICKS       (VER_STEP_MS / TICK_MS)
 // The bank program page shows "Pr" and the program in turn, each for this many steps.
@@ -257,7 +257,8 @@ static const CODE uint8_t scroll_dots[HAL_TEXT_SCROLL_FRAMES] = { 0x04, 0x00, 0x
 // Start of segment 5 ("n "), end of its tail (the scroll), start of the blank, the end.
 #define VER_LAST_TEXT        ((HAL_TEXT_SCROLL_FRAMES - 1) * VER_SCROLL_STEPS)
 #define VER_SCROLL_END       (VER_LAST_TEXT + (1 + VER_TAIL_FRAMES) * VER_SCROLL_STEPS)
-#define VER_BLANK_START      (VER_SCROLL_END + 3 * VER_ITEM_STEPS)
+#define VER_PARTS            4
+#define VER_BLANK_START      (VER_SCROLL_END + VER_PARTS * VER_ITEM_STEPS)
 #define VER_END_STEP         (VER_BLANK_START + VER_ITEM_STEPS + VER_LEAD_FRAMES * VER_SCROLL_STEPS)
 // Power-on and page 8 start at the lead-in.
 #define VER_START_STEP       (VER_END_STEP - VER_LEAD_FRAMES * VER_SCROLL_STEPS)
@@ -266,13 +267,8 @@ static const CODE uint8_t scroll_dots[HAL_TEXT_SCROLL_FRAMES] = { 0x04, 0x00, 0x
 // At power-on every LED is lit for the first VER_BOOT_LAMP_STEPS (from the lead-in, the
 // settling included), then normal.
 #define VER_BOOT_LAMP_STEPS  (BOOT_LAMP_MS / VER_STEP_MS)
-// Footswitch N's LED is dark for the first VER_FLASH_STEPS of segment N.
-#define VER_SEGMENTS         (HAL_TEXT_SCROLL_FRAMES + 4)
-#define VER_FLASH_STEPS      ((VER_SCROLL_STEPS + 1) / 2)
-
-#if VER_SEGMENTS != STOMP_COUNT
-#error page 8 needs one segment per footswitch
-#endif
+// The segments: the scroll frames, the version parts, the blank.
+#define VER_SEGMENTS         (HAL_TEXT_SCROLL_FRAMES + VER_PARTS + 1)
 
 #if VER_STEP_TICKS < 1 || VER_STEP_TICKS > 255 || VER_SCROLL_STEPS < 2 || \
     VERSION_SHOW_MS % VER_STEP_MS != 0 || SCROLL_FRAME_MS % VER_STEP_MS != 0 || \
@@ -505,7 +501,7 @@ static IDATA uint8_t  met_sign;
 #define NP_CHANNEL      0       // MIDI channel 1-16
 #define NP_VERSION      1       // 1-3: firmware major, minor, build (read only)
 #define NP_COMMAND      4       // a command (NC_*), never sent
-// 5 was the NRPN dump's end marker.
+#define NP_PATCH        5       // firmware patch (read only; was the NRPN dump's end marker)
 #define NP_BANK         6       // footswitch bank 1 to BANK_COUNT; setting it changes bank
 #define NP_BANKS        7       // BANK_COUNT (read only)
 #define NP_MODE         8       // + switch 0-9: pedal mode 0-3
@@ -1663,19 +1659,12 @@ static void version_show(void)
         s = (uint8_t)(s - VER_BLANK_START);
     }
 
-    // Page 8 (not power-on): segment g's footswitch LED lights at its start (the one
-    // before goes dark), then goes dark after VER_FLASH_STEPS (user's request).
-    if (!boot_anim)
+    // Page 8 (not power-on): footswitches 1-4 light while their version part shows
+    // (major, minor, patch, build), the others are dark.
+    if (!boot_anim && s == 0)
     {
-        if (s == 0)
-        {
-            hal_stomp_led((uint8_t)((g == 0) ? VER_SEGMENTS - 1 : g - 1), HAL_STOMP_OFF);
-            hal_stomp_led(g, HAL_STOMP_ON);
-        }
-        else if (s == VER_FLASH_STEPS)
-        {
-            hal_stomp_led(g, HAL_STOMP_OFF);
-        }
+        led_stomp = ((uint8_t)(g - HAL_TEXT_SCROLL_FRAMES) < VER_PARTS) ? bit16((uint8_t)(g - HAL_TEXT_SCROLL_FRAMES)) : 0;
+        show_stomp_leds();
     }
 
     // The trailing dot running off after "n " (display blank), one frame each.
@@ -1722,8 +1711,8 @@ static void version_show(void)
     {
         s = (uint8_t)(g - HAL_TEXT_SCROLL_FRAMES);
 
-        // Step 3 is the blank between build and the lead-in.
-        if (s == 3)
+        // The part after the build is the blank before the lead-in.
+        if (s == VER_PARTS)
         {
             hal_display_dots(0);
             hal_display(0);
@@ -1731,13 +1720,15 @@ static void version_show(void)
         }
         else
         {
-            // Major and minor in decimal, the build in hex (user's request). Major
-            // and minor of 100 and up use the leftmost "1", which hal_display
-            // shows with the tens digit always drawn.
-            if (s < 2 && fw_version[s] >= 100)
-                hal_display(fw_version[s]);
+            // Major, minor, patch and build, all in decimal (user's request). 100 and up
+            // use the leftmost "1", which hal_display shows with the tens digit always
+            // drawn.
+            g = fw_version[s];
+
+            if (g >= 100)
+                hal_display(g);
             else
-                hal_display_hex((s < 2) ? bcd_of(fw_version[s]) : fw_version[s]);
+                hal_display_hex(bcd_of(g));
             hal_display_dots(fw_version_dots[s]);
         }
     }
@@ -1754,9 +1745,9 @@ static void boot_end(void)
     show_program();
 }
 
-// Page 8: footswitch index (0-8) jumps to its segment, held there until released.
-// Every footswitch LED goes dark; version_show then lights this one. Footswitch 10
-// instead lights every LED and display segment while it is held (user's request).
+// Page 8: footswitches 1-4 (index 0-3) show the major, minor, patch and build, held
+// there until released, then it carries on from that part; footswitch 10 lights every
+// LED and display segment while it is held (user's request); the others do nothing.
 static void version_jump(uint8_t index)
 {
     if (index == STOMP_COUNT - 1)
@@ -1766,12 +1757,12 @@ static void version_jump(uint8_t index)
         return;
     }
 
-    led_stomp = 0;
-    show_stomp_leds();
+    if (index >= VER_PARTS)
+    {
+        return;
+    }
 
-    // Segments 0-5 start a scroll frame apart; 6-9 a version part apart from the scroll's end.
-    ver_step   = (uint8_t)((index < HAL_TEXT_SCROLL_FRAMES) ? index * VER_SCROLL_STEPS :
-                           VER_SCROLL_END + (index - HAL_TEXT_SCROLL_FRAMES) * VER_ITEM_STEPS);
+    ver_step   = (uint8_t)(VER_SCROLL_END + index * VER_ITEM_STEPS);
     ver_ticks  = VER_STEP_TICKS;
     ver_paused = 1;
     version_show();
@@ -3556,8 +3547,8 @@ void ctl_key_release(uint8_t code)
         return;
     }
 
-    // Page 8: a footswitch release carries on from the segment it held (after switch 10's
-    // all-lit test, with the LEDs as they were).
+    // Page 8: a footswitch release carries on from the version part it held (after switch
+    // 10's all-lit test, with the LEDs as they were).
     if (ver_paused && mode == MODE_CONFIG)
     {
         ver_paused = 0;
@@ -3763,8 +3754,8 @@ void ctl_key_press(uint8_t code)
                 misc_press(index);
             }
         }
-        // Page 8: a footswitch shows its segment and holds it until released (10 lights
-        // everything).
+        // Page 8: footswitches 1-4 show a version part until released, 10 lights
+        // everything.
         else if (cfg_page == PAGE_VERSION)
         {
             version_jump(index);
@@ -4357,13 +4348,12 @@ static const CODE uint8_t sx_request[5] = { 0, 0x7E, 0x7F, 0x06, 0x01 };
 // The heads of the SysEx messages sent, each ended by F7 (not sent; 7F is sent as the
 // channel - 1): a settings dump's from SX_OUT_DUMP, the Identity Reply's from SX_OUT_ID
 // (Universal Non-Realtime, General Information: SYSEX_ID, family "FC" (46 43), member "10"
-// (31 30), then the version's first two bytes, unused, 00 00). The parser matches a configuration message's 46 43 and device (7F all, or the
+// (31 30)). The parser matches a configuration message's 46 43 and device (7F all, or the
 // channel - 1, checked apart) against bytes 2-4 (sx_pos SX_CFG to SX_CFG + 2).
 #define SX_OUT_DUMP     0
 #define SX_OUT_ID       7
-static const CODE uint8_t sx_out[20] = { 0xF0, SYSEX_ID, 0x46, 0x43, 0x7F, SX_CMD_DUMP, 0xF7,
-                                         0xF0, 0x7E, 0x7F, 0x06, 0x02, SYSEX_ID, 0x46, 0x43, 0x31, 0x30,
-                                         0x00, 0x00, 0xF7 };
+static const CODE uint8_t sx_out[18] = { 0xF0, SYSEX_ID, 0x46, 0x43, 0x7F, SX_CMD_DUMP, 0xF7,
+                                         0xF0, 0x7E, 0x7F, 0x06, 0x02, SYSEX_ID, 0x46, 0x43, 0x31, 0x30, 0xF7 };
 
 // The visual metronome's sign: "-" for the first half of each beat (12 of its 24
 // clocks), "+" instead on beat 1 once the phase is known (user's request); nothing when it
@@ -4708,8 +4698,8 @@ void ctl_pedal_sample(uint8_t channel, uint8_t raw)
 
 // The Identity Reply (user's request): F0 7E <device: channel - 1> 06 02, manufacturer
 // 7D (non-commercial: this firmware has no manufacturer ID), family "FC" (46 43), member
-// "10" (31 30), then the version's four bytes (user's request): two unused (00 00), the
-// major and the minor (bits 0-6 each), then F7.
+// "10" (31 30), then the version's four bytes (user's request): major, minor, patch and
+// build, then F7.
 // sx_out from i up to its F7 (not sent), 7F as the channel - 1.
 static void sx_tx_head(uint8_t i)
 {
@@ -4720,15 +4710,14 @@ static void sx_tx_head(uint8_t i)
     }
 }
 
-// The firmware version: major, minor and build (bits 0-6 each), then their bit 7s (bit 0
-// major, 1 minor, 2 build).
+// The firmware version: major, minor, patch and build (each 0-127, checked when built).
 static void sx_tx_version(void)
 {
     uint8_t k;
 
     for (k = 0; k < 4; k++)
     {
-        hal_midi_tx((uint8_t)(fw_version[k] & 0x7F));
+        hal_midi_tx(fw_version[k]);
     }
 }
 
@@ -4748,14 +4737,13 @@ static void sx_tx_end(void)
 static void sysex_identity(void)
 {
     sx_tx_head(SX_OUT_ID);
-    hal_midi_tx((uint8_t)(fw_version[0] & 0x7F));
-    hal_midi_tx((uint8_t)(fw_version[1] & 0x7F));
+    sx_tx_version();
     sx_tx_end();
 }
 
 // The settings dump (SX_DUMP_LEN bytes; docs/midi.md): F0 7D 46 43 <channel - 1> 02, the
 // bank it describes (1 to BANK_COUNT), the shared settings (channel, version major, minor
-// and build in bits 0-6 and their bit 7s, the bank in use, BANK_COUNT,
+// patch and build, the bank in use, BANK_COUNT,
 // brightness, misc: clock display | running status << 1 | active sensing << 2), then the
 // bank's: per footswitch its record's flags (type | pedal mode << 2 | SWITCH 1 follows << 4
 // | SWITCH 2 << 5), number, on value and off value; the four triggers; the pedals (pickup A

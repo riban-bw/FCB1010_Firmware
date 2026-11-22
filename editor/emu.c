@@ -341,7 +341,8 @@ uint8_t emu_scale(uint8_t raw, uint8_t heel, uint8_t toe)
 }
 
 // Firmware constants the page shows: 0 tick ms, 1..10 stomp CCs, 11..12 default pedal CCs,
-// 13 config hold ms, 14 momentary hold ms, 15 repeat delay ms, 16 repeat rate Hz.
+// 13 config hold ms, 14 momentary hold ms, 15 repeat delay ms, 16 repeat rate Hz,
+// 18-20 firmware major, minor and build, 25 patch.
 static const uint8_t stomp_cc[STOMP_COUNT] = { STOMP_CC_LIST };
 static const uint8_t pedal_cc[2]           = { PEDAL_CC_LIST };
 
@@ -364,7 +365,8 @@ uint16_t emu_const(uint8_t what)
     case 16: return PROGRAM_REPEAT_HZ;
     case 18: return fw_version[0];
     case 19: return fw_version[1];
-    case 20: return fw_version[2];
+    case 20: return fw_version[3];
+    case 25: return fw_version[2];
     case 21: return BANK_COUNT;
     case 22: return ACTIVE_SENSE_MS;
     case 23: return LED_MIN_US;

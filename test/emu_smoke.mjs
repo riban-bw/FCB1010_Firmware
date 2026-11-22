@@ -240,12 +240,14 @@ console.log("editor: SysEx Identity Request");
 sent();
 fcb.midiIn([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]); wait(20);
 {
-  const vn = ["MAJOR", "MINOR"].map((k) => Number(readFileSync(new URL("../src/version.h", import.meta.url), "utf8").match(new RegExp("#define FW_VERSION_" + k + " (\\d+)"))[1]));
+  const vt = readFileSync(new URL("../src/version.h", import.meta.url), "utf8") + readFileSync(new URL("../src/version_build.inc", import.meta.url), "utf8");
+  const vn = ["MAJOR", "MINOR", "PATCH", "BUILD"].map((k) => Number(vt.match(new RegExp("#define FW_VERSION_" + k + " (0x[0-9A-Fa-f]+|\\d+)"))[1]));
   const reply = sent();
   check("an Identity Request (device 7F) gets the identity reply: non-commercial ID 7D, \"FC10\", the version",
         [reply.length, (reply[0] || "").split(" ").slice(0, 15).join(" ")],
-        [1, "f0 7e 00 06 02 7d 46 43 31 30 00 00 " + hex(vn[0] & 127) + " " + hex(vn[1] & 127) + " f7"]);
-  check("the log names it", fcb.hw.logLines.some((l) => /^SysEx identity: FC10, version /.test(l.text)), true);
+        [1, "f0 7e 00 06 02 7d 46 43 31 30 " + vn.map((n) => hex(n)).join(" ") + " f7"]);
+  check("the log names it, major.minor.patch and the build",
+        fcb.hw.logLines.some((l) => l.text === "SysEx identity: FC10, version " + vn.slice(0, 3).join(".") + " build " + vn[3]), true);
 }
 fcb.midiIn([0xF0, 0x7E, 0x05, 0x06, 0x01, 0xF7]); wait(20);
 check("one for another device gets none", sent(), []);
@@ -497,11 +499,11 @@ check("then UP [ENTER]: none (\"--\"), still on page 6", [fcb.hw.text, fcb.state
 const verText = readFileSync(new URL("../src/version.h", import.meta.url), "utf8");
 // Major and minor from version.h, the build number from version_build.inc.
 const verText2 = verText + readFileSync(new URL("../src/version_build.inc", import.meta.url), "utf8");
-// As hal_display_hex is given them: major and minor in decimal (two BCD digits), the build in hex.
-const VER_N = ["MAJOR", "MINOR", "BUILD"].map((k) => Number(verText2.match(new RegExp("#define FW_VERSION_" + k + " (0x[0-9A-Fa-f]+|[0-9]+)"))[1]));
+// As hal_display_hex is given them: major, minor, patch and build in decimal (two BCD digits).
+const VER_N = ["MAJOR", "MINOR", "PATCH", "BUILD"].map((k) => Number(verText2.match(new RegExp("#define FW_VERSION_" + k + " (0x[0-9A-Fa-f]+|[0-9]+)"))[1]));
 const BCD = (v) => Math.floor(v / 10) * 16 + v % 10;
-// Major and minor from 100 are shown as a number (hal_display); counted here as 0x100 + BCD.
-const VER = VER_N.map((v, i) => i < 2 ? (v >= 100 ? 0x100 + BCD(v - 100) : BCD(v)) : v);
+// From 100 a part is shown as a number (hal_display); counted here as 0x100 + BCD.
+const VER = VER_N.map((v) => v >= 100 ? 0x100 + BCD(v - 100) : BCD(v));
 const verShown = () => fcb.hw.hex >= 0 ? fcb.hw.hex : fcb.hw.display >= 100 ? 0x100 + BCD(fcb.hw.display - 100) : -1;
 fcb.down(UP); wait(60); fcb.up(UP); wait(40);
 // Page 7, misc: SELECT lit, footswitches 1, 9 and 10 dim (all off), "CL".
@@ -545,11 +547,13 @@ check("major version with a trailing dot", [verShown(), fcb.hw.dots, fcb.hw.lamp
 wait(1000);
 check("then minor with leading and trailing dots", [verShown(), fcb.hw.dots], [VER[1], 5]);
 wait(1000);
-check("then build with a leading dot", [verShown(), fcb.hw.dots], [VER[2], 4]);
-// The page draws it: lit segments of the two hex digits plus the leading dot.
+check("then patch with leading and trailing dots", [verShown(), fcb.hw.dots], [VER[2], 5]);
+wait(1000);
+check("then build with a leading dot", [verShown(), fcb.hw.dots], [VER[3], 4]);
+// The page draws it: lit segments of the two digits plus the leading dot.
 const SEGS = [6, 2, 5, 5, 4, 5, 6, 3, 7, 6, 6, 5, 4, 5, 5, 4];
 const litNow = () => (sandbox.document.getElementById("display").innerHTML.match(/var\(--seg-on\)/g) || []).length;
-check("the display draws it (segments lit)", litNow(), SEGS[VER[2] >> 4] + SEGS[VER[2] & 15] + 1);
+check("the display draws it (segments lit)", litNow(), SEGS[(VER[3] >> 4) & 15] + SEGS[VER[3] & 15] + 1 + (VER[3] >> 8) * 2);
 check("and sends nothing", sent(), []);
 // Then a blank display before major again.
 wait(1000);
@@ -566,8 +570,8 @@ wait(FRAME * 7.5 + BOOT_SHOW / 2);
 check("then major again", [verShown(), fcb.hw.dots], [VER[0], 1]);
 // It keeps repeating while the page is open.
 // Over two more cycles every part (and the blank, -1) shows again.
-// The drawn footswitch LEDs: at most one lit at a time, switches 1 to 10 in turn (user's
-// request: lit as its frame starts). The panel LEDs: one at a time, up the row and back
+// The drawn footswitch LEDs: at most one lit at a time, switches 1 to 4 in turn, each
+// while its version part shows (user's request). The panel LEDs: one at a time, up the row and back
 // (SWITCH 1, SWITCH 2, SWITCH, SELECT, NUMBER, VALUE 1, VALUE 2, DIRECT SELECT, MIDI
 // FUNCTION, MIDI CHAN).
 const darkNow = () => [...Array(10).keys()].filter((i) => sandbox.document.getElementById("led" + i).classList.contains("on"));
@@ -583,11 +587,12 @@ for (let t = 0; t < 14000; t += 8) {
   if (c.length && chaseSeq[chaseSeq.length - 1] !== c[0]) chaseSeq.push(c[0]);
 }
 check("and keeps repeating", [[...pageParts].sort((x, y) => x - y), [...pageLamps]], [[-1, ...new Set(VER)].sort((x, y) => x - y), [0]]);
-check("each step lights its footswitch LED, 1 to 10 in turn (one at a time)",
-  [darkMax, new Set(darkSeq).size, darkSeq.every((v, i) => i === 0 || v === (darkSeq[i - 1] + 1) % 10)], [1, 10, true]);
+check("each version part lights its footswitch LED, 1 to 4 in turn (one at a time)",
+  [darkMax, new Set(darkSeq).size, darkSeq.every((v, i) => i === 0 || v === (darkSeq[i - 1] + 1) % 4)], [1, 4, true]);
 {
   const upBack = CHASE.concat(CHASE.slice(1, -1).reverse());
-  const at = upBack.indexOf(chaseSeq[0]);
+  // Most LEDs come twice in the cycle (up and back): start where the next one matches too.
+  const at = upBack.findIndex((id, i) => id === chaseSeq[0] && upBack[(i + 1) % upBack.length] === chaseSeq[1]);
   check("the panel LEDs light one at a time, up the row and back",
         [[...chaseCounts], chaseSeq.every((id, i) => id === upBack[(at + i) % upBack.length])], [[1], true]);
 }
@@ -595,22 +600,25 @@ check("each step lights its footswitch LED, 1 to 10 in turn (one at a time)",
 // while the other LEDs stay lit.
 const drawnOver = (id, ms) => { const seen = new Set(); for (let t = 0; t < ms; t += 10) { wait(10); seen.add(sandbox.document.getElementById(id).classList.contains("on")); } return [...seen].sort(); };
 check("with unsaved changes the CONFIG LED flashes on page 8 (the lamp test)", [fcb.hw.lamp, drawnOver("ledCfg", CFG_FLASH_MS * 3)], [0, [false, true]]);
-// Footswitch 8 held: the minor version stays, LED 8 lit; released, it carries on.
-fcb.down(8); wait(60);
-check("holding footswitch 8 shows the minor version, its LED lit", [verShown(), fcb.hw.dots, darkNow()], [VER[1], 5, [7]]);
+// Footswitch 2 held: the minor version stays, LED 2 lit; released, it carries on.
+fcb.down(1); wait(60);
+check("holding footswitch 2 shows the minor version, its LED lit", [verShown(), fcb.hw.dots, darkNow()], [VER[1], 5, [1]]);
 wait(BOOT_SHOW * 9);
-check("and keeps it while held", [verShown(), fcb.hw.dots, darkNow()], [VER[1], 5, [7]]);
-fcb.up(8); wait(BOOT_SHOW + 600);
-check("released: it carries on to the build (its LED dark after its flash)", [verShown(), fcb.hw.dots, darkNow()], [VER[2], 4, []]);
+check("and keeps it while held", [verShown(), fcb.hw.dots, darkNow()], [VER[1], 5, [1]]);
+fcb.up(1); wait(BOOT_SHOW + 600);
+check("released: it carries on to the patch, its LED lit", [verShown(), fcb.hw.dots, darkNow()], [VER[2], 5, [2]]);
+fcb.down(8); wait(60);
+check("footswitch 8 does nothing", [verShown(), fcb.hw.dots, darkNow(), fcb.hw.lamp], [VER[2], 5, [2], 0]);
+fcb.up(8); wait(60);
 fcb.down(10); wait(60);
 check("holding footswitch 10 lights every LED and display segment", [fcb.hw.lamp, litNow(), CHASE.concat(["ledCfg", "ledExp1", "ledExp2"]).every((id) => el0(id).classList.contains("on")), darkNow().length],
       [1, 7 + 7 + 4 + 3, true, 10]);
 fcb.up(10); wait(60);
 check("let go, the normal LEDs", fcb.hw.lamp, 0);
 fcb.down(0); wait(60);
-check("footswitch 1 shows \" r\", its LED lit", [fcb.hw.text, fcb.hw.dots, darkNow()], [SCROLL_TEXT[0], SCROLL_DOTS[0], [0]]);
-fcb.up(0); wait(FRAME + 100);
-check("then \"ri\"", fcb.hw.text, SCROLL_TEXT[1]);
+check("footswitch 1 shows the major version, its LED lit", [verShown(), fcb.hw.dots, darkNow()], [VER[0], 1, [0]]);
+fcb.up(0); wait(BOOT_SHOW + 100);
+check("then the minor", [verShown(), fcb.hw.dots, darkNow()], [VER[1], 5, [1]]);
 check("and nothing is sent", sent(), []);
 // Pedal B sets the LED brightness here (user's request): the first reading is only a
 // reference.

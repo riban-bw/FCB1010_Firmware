@@ -1,3 +1,3 @@
-// Firmware build number (two hex digits). `make` adds one each time it links the
-// firmware image, wrapping from 0xFF to 0x00. Edit only the number.
-#define FW_VERSION_BUILD 0x0C
+// Firmware build number (decimal, 0-127). `make` adds one each time it builds the
+// firmware image successfully, wrapping from 127 to 0. Edit only the number.
+#define FW_VERSION_BUILD 13

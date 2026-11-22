@@ -69,7 +69,7 @@ static uint8_t  blank;
 // Version part i as page 8 shows it: major and minor in decimal (two BCD digits, or
 // hal_display's number from 100), the build in hex.
 #define VER_BCD(v) (((v) / 10) * 16 + (v) % 10)
-#define VER_SHOWN(i) ((i) == 2 ? SHOWN_HEX(fw_version[2]) : fw_version[i] >= 100 ? (int)fw_version[i] : SHOWN_HEX(VER_BCD(fw_version[i])))
+#define VER_SHOWN(i) (fw_version[i] >= 100 ? (int)fw_version[i] : SHOWN_HEX(VER_BCD(fw_version[i])))
 // hal_display_signed(v), with v as a signed value -127..127.
 #define SHOWN_SIGNED(v) (0x2000 + (v))
 #define BOOT_LED (DEFAULT_PEDAL_MODE == 3)
@@ -2011,10 +2011,10 @@ static int stomp_leds_but(int on)
 static const uint8_t scroll_dot_of[HAL_TEXT_SCROLL_FRAMES] = { 0x04, 0x00, 0x00, 0x00, 0x00, 0x01 };
 
 // One scroll frame for its full time: text (HAL_TEXT_* value, or -1 for a blank display)
-// and dots. On page 8 footswitch LED dark_led is the only one lit for the first
-// VER_FLASH_STEPS (-1: none), and the lamp test is checked apart (test_config_version);
-// at power-on HAL_LAMP_LEDS_ON lights them all (not checked here).
-static void expect_frame(int text, int dot_mask, int dark_led)
+// and dots. On page 8 every footswitch LED is dark through the scroll (they mark only the
+// version parts), and the lamp test is checked apart (test_config_version); at power-on
+// HAL_LAMP_LEDS_ON lights them all (not checked here).
+static void expect_frame(int text, int dot_mask)
 {
     int k, boot = boot_anim, ok = 1;
 
@@ -2024,7 +2024,7 @@ static void expect_frame(int text, int dot_mask, int dark_led)
         ok = ok && (text < 0 ? (display == 0 && blank == 7) : (display == SHOWN_TEXT(text) && blank == 0)) &&
              dots == dot_mask && midi_len == 0 &&
              (!boot || lamp == HAL_LAMP_LEDS_ON) &&
-             (boot || stomp_leds_but((k < VER_STEP_TICKS * VER_FLASH_STEPS) ? dark_led : -1));
+             (boot || stomp_leds_but(-1));
         ticks(1);
     }
 
@@ -2035,27 +2035,27 @@ static void expect_frame(int text, int dot_mask, int dark_led)
 // blank, the leading dot far right, then between the digits.
 static void expect_lead(void)
 {
-    expect_frame(-1, 0x01, -1);
-    expect_frame(-1, 0x02, -1);
+    expect_frame(-1, 0x01);
+    expect_frame(-1, 0x02);
 }
 
-// The text frames (footswitch f's LED flashing for frame f), then the trailing dot
-// running off after "n ": between the digits, then after the "1".
+// The text frames, then the trailing dot running off after "n ": between the digits,
+// then after the "1".
 static void expect_scroll(void)
 {
     int f;
 
     for (f = 0; f < HAL_TEXT_SCROLL_FRAMES; f++)
     {
-        expect_frame(HAL_TEXT_SCROLL + f, scroll_dot_of[f], f);
+        expect_frame(HAL_TEXT_SCROLL + f, scroll_dot_of[f]);
     }
 
-    expect_frame(-1, 0x02, -1);
-    expect_frame(-1, 0x04, -1);
+    expect_frame(-1, 0x02);
+    expect_frame(-1, 0x04);
 }
 
 // Page 8: every LED lights at once (no blinking) and stays lit while "riban" scrolls,
-// then the version shows as "major." / ".minor." / ".build", VERSION_SHOW_MS each, then a
+// then the version shows as "major." / ".minor." / ".patch." / ".build", VERSION_SHOW_MS each, then a
 // blank, repeating from the scroll.
 static void test_config_version(void)
 {
@@ -2104,7 +2104,9 @@ static void test_config_version(void)
     ticks(1);
     CHECK(display == VER_SHOWN(1) && dots == 0x05);
     ticks(VER_STEP_TICKS * VER_ITEM_STEPS);
-    CHECK(display == VER_SHOWN(2) && dots == 0x04 && lamp == HAL_LAMP_NORMAL);
+    CHECK(display == VER_SHOWN(2) && dots == 0x05 && lamp == HAL_LAMP_NORMAL);
+    ticks(VER_STEP_TICKS * VER_ITEM_STEPS);
+    CHECK(display == VER_SHOWN(3) && dots == 0x04 && lamp == HAL_LAMP_NORMAL);
     // Then a blank display (no dots) for one part's time, then major.
     ticks(VER_STEP_TICKS * VER_ITEM_STEPS);
     CHECK(display == 0 && blank == 7 && dots == 0 && lamp == HAL_LAMP_NORMAL);
@@ -2121,17 +2123,17 @@ static void test_config_version(void)
     CHECK(cfg_page == PAGE_VERSION && display == VER_SHOWN(0));
     ticks(VER_STEP_TICKS * VER_ITEM_STEPS);
     CHECK(display == VER_SHOWN(1));
-    // Switch 1 goes back to the scroll's first frame (test_config_version_jump has more).
+    // Switch 1 goes back to the major (test_config_version_jump has more).
     tap(sw_code(1));
-    CHECK(lamp == HAL_LAMP_NORMAL && display == SHOWN_TEXT(HAL_TEXT_SCROLL) && dots == scroll_dot_of[0]);
+    CHECK(lamp == HAL_LAMP_NORMAL && display == VER_SHOWN(0) && dots == 0x01);
     CHECK(stomp_leds_but(0) && midi_len == 0);
     // It keeps repeating while the page is open.
     for (k = 0; k < 3; k++)
     {
         ticks(VER_STEP_TICKS * VER_END_STEP);
-        CHECK(lamp == HAL_LAMP_NORMAL && display == SHOWN_TEXT(HAL_TEXT_SCROLL) && dots == scroll_dot_of[0]);
+        CHECK(lamp == HAL_LAMP_NORMAL && display == VER_SHOWN(0) && dots == 0x01);
     }
-    ticks(VER_STEP_TICKS * (VER_SCROLL_END + VER_ITEM_STEPS * 2));
+    ticks(VER_STEP_TICKS * VER_ITEM_STEPS * 2);
     CHECK(display == VER_SHOWN(2) && lamp == HAL_LAMP_NORMAL);
 
     // Pedals do nothing here.
@@ -2207,15 +2209,15 @@ static void test_config_version(void)
     CHECK(mode == MODE_RUN && lamp == HAL_LAMP_NORMAL && dots == 0 && display == 1);
 }
 
-// Page 8's ten segments, one per footswitch: the scroll frames " r" to "n " (switches
-// 1-6), major, minor, build (7-9) and the blank (10). Each segment flashes its footswitch
-// LED dark then lit; pressing a footswitch shows its segment and holds it until release,
-// then it carries on from there. Nothing is sent and no setting changes.
+// Page 8's footswitches (user's request): 1-4 show the major, minor, patch and build,
+// held until release, then it carries on from there; footswitch N's LED is lit while part
+// N shows (also when it comes round by itself), every one dark otherwise; 5-9 do nothing;
+// 10 lights every LED and segment while held. Nothing is sent and no setting changes.
 static void test_config_version_jump(void)
 {
-    int k;
+    int k, ok;
 
-    printf("config: page 8 footswitch LEDs mark the segments; a footswitch holds its segment\n");
+    printf("config: page 8 footswitches 1-4 show the version parts, 10 lights everything\n");
     reset_world();
     chord_long();
 
@@ -2226,92 +2228,94 @@ static void test_config_version_jump(void)
 
     clear_log();
     CHECK(cfg_page == PAGE_VERSION && cfg_changed == 0 && stomp_leds_but(-1));
-    // It opens at the lead-in (the end of segment 10), then segment 1.
+    // It opens at the lead-in; every footswitch LED is dark through it and the scroll.
     CHECK(display == 0 && blank == 7 && dots == 0x01);
-    ticks(VER_STEP_TICKS * VER_LEAD_FRAMES * VER_SCROLL_STEPS);
-    CHECK(display == SHOWN_TEXT(HAL_TEXT_SCROLL) && dots == scroll_dot_of[0] && stomp_leds_but(0));
+    ok = 1;
 
-    // Each segment's LED: lit for VER_FLASH_STEPS from its start, then dark.
-    for (k = 0; k < STOMP_COUNT; k++)
+    for (k = 0; k < VER_STEP_TICKS * (VER_LEAD_FRAMES * VER_SCROLL_STEPS + VER_SCROLL_END); k++)
     {
-        // " r" to "an" one frame; "n " and its tail; major, minor, build; blank and lead-in.
-        int len = (k < HAL_TEXT_SCROLL_FRAMES - 1) ? VER_SCROLL_STEPS :
-                  (k == HAL_TEXT_SCROLL_FRAMES - 1) ? (1 + VER_TAIL_FRAMES) * VER_SCROLL_STEPS :
-                  (k < STOMP_COUNT - 1) ? VER_ITEM_STEPS : VER_ITEM_STEPS + VER_LEAD_FRAMES * VER_SCROLL_STEPS;
-
-        CHECK(stomp_leds_but(k));
-        ticks(VER_STEP_TICKS * VER_FLASH_STEPS - 1);
-        CHECK(stomp_leds_but(k));
+        ok = ok && stomp_leds_but(-1);
         ticks(1);
-        CHECK(stomp_leds_but(-1));
-        ticks(VER_STEP_TICKS * (len - VER_FLASH_STEPS));
     }
 
-    CHECK(stomp_leds_but(0) && display == SHOWN_TEXT(HAL_TEXT_SCROLL));
+    CHECK(ok);
 
-    // Switch 8 (minor) held: minor shows with its dots, LED 8 dark, for as long as it is
-    // down (two whole cycles here).
-    ticks(VER_STEP_TICKS * 3);
-    ctl_key_press(sw_code(8));
-    CHECK(display == VER_SHOWN(1) && dots == 0x05 && stomp_leds_but(7) && ver_paused == 1);
-    ticks(VER_STEP_TICKS * VER_END_STEP * 2);
-    CHECK(display == VER_SHOWN(1) && dots == 0x05 && stomp_leds_but(7));
-    CHECK(lamp == HAL_LAMP_NORMAL && midi_len == 0);
-    // Released: it carries on from the start of that segment (LED lights after the flash).
-    ctl_key_release(sw_code(8));
-    CHECK(ver_paused == 0);
-    ticks(VER_STEP_TICKS * VER_FLASH_STEPS - 1);
-    CHECK(stomp_leds_but(7) && display == VER_SHOWN(1));
-    ticks(1);
-    CHECK(stomp_leds_but(-1));
-    ticks(VER_STEP_TICKS * (VER_ITEM_STEPS - VER_FLASH_STEPS));
-    CHECK(display == VER_SHOWN(2) && dots == 0x04 && stomp_leds_but(8));
+    // Then each part for its whole time, with its footswitch's LED lit.
+    ok = 1;
 
-    // Switch 1 from the build: " r", no dots, LED 1 dark, the others lit again.
-    ctl_key_press(sw_code(1));
-    CHECK(display == SHOWN_TEXT(HAL_TEXT_SCROLL) && dots == scroll_dot_of[0] && stomp_leds_but(0));
-    ticks(VER_STEP_TICKS * VER_END_STEP);
-    CHECK(display == SHOWN_TEXT(HAL_TEXT_SCROLL) && stomp_leds_but(0));
-    ctl_key_release(sw_code(1));
-    ticks(VER_STEP_TICKS * VER_SCROLL_STEPS);
-    CHECK(display == SHOWN_TEXT(HAL_TEXT_SCROLL + 1) && stomp_leds_but(1));
-
-    // Every switch shows its own segment.
-    for (k = 1; k <= STOMP_COUNT; k++)
+    for (k = 0; k < VER_PARTS * VER_STEP_TICKS * VER_ITEM_STEPS; k++)
     {
-        ctl_key_press(sw_code(k));
+        int p = k / (VER_STEP_TICKS * VER_ITEM_STEPS);
 
-        if (k <= HAL_TEXT_SCROLL_FRAMES)
-        {
-            CHECK(display == SHOWN_TEXT(HAL_TEXT_SCROLL + k - 1) && dots == scroll_dot_of[k - 1]);
-        }
-        else if (k < STOMP_COUNT)
-        {
-            CHECK(display == VER_SHOWN(k - 7) && dots == fw_version_dots[k - 7]);
-        }
-        else
-        {
-            // Switch 10 lights every LED and display segment while held (user's
-            // request), the build still showing under it.
-            CHECK(lamp == HAL_LAMP_ALL_ON && ver_paused && display == VER_SHOWN(2));
-            ticks(VER_STEP_TICKS * VER_END_STEP);
-            CHECK(lamp == HAL_LAMP_ALL_ON && display == VER_SHOWN(2));
-            ctl_key_release(sw_code(k));
-            CHECK(lamp == HAL_LAMP_NORMAL && !ver_paused);
-            break;
-        }
-
-        CHECK(stomp_leds_but(k - 1));
-        ctl_key_release(sw_code(k));
+        ok = ok && display == VER_SHOWN(p) && dots == fw_version_dots[p] && stomp_leds_but(p);
+        ticks(1);
     }
 
-    // After switch 9 (the build), the blank, the lead-in, then the scroll.
+    CHECK(ok);
+    // The blank: every LED dark again.
+    CHECK(display == 0 && blank == 7 && dots == 0 && stomp_leds_but(-1));
+
+    // Switch 3 (patch) pressed during the scroll: the patch with its dots and LED 3, for as
+    // long as it is down (two whole cycles here).
+    ticks(VER_STEP_TICKS * (VER_ITEM_STEPS + VER_LEAD_FRAMES * VER_SCROLL_STEPS + 1));
+    CHECK(display == SHOWN_TEXT(HAL_TEXT_SCROLL) && stomp_leds_but(-1));
+    ctl_key_press(sw_code(3));
+    CHECK(display == VER_SHOWN(2) && dots == 0x05 && stomp_leds_but(2) && ver_paused == 1);
+    ticks(VER_STEP_TICKS * VER_END_STEP * 2);
+    CHECK(display == VER_SHOWN(2) && dots == 0x05 && stomp_leds_but(2));
+    CHECK(lamp == HAL_LAMP_NORMAL && midi_len == 0);
+    // Released: it carries on from the start of the patch, then the build.
+    ctl_key_release(sw_code(3));
+    CHECK(ver_paused == 0);
+    ticks(VER_STEP_TICKS * VER_ITEM_STEPS - 1);
+    CHECK(display == VER_SHOWN(2) && stomp_leds_but(2));
+    ticks(1);
+    CHECK(display == VER_SHOWN(3) && dots == 0x04 && stomp_leds_but(3));
+
+    // Switches 1-4 each show their own part.
+    ok = 1;
+
+    for (k = 0; k < VER_PARTS; k++)
+    {
+        ctl_key_press(sw_code(k + 1));
+        ok = ok && ver_paused && display == VER_SHOWN(k) && dots == fw_version_dots[k] && stomp_leds_but(k);
+        ctl_key_release(sw_code(k + 1));
+        ok = ok && !ver_paused;
+    }
+
+    CHECK(ok);
+
+    // Switches 5-9 do nothing: the build stays, at the same step.
+    ok = 1;
+
+    for (k = VER_PARTS + 1; k < STOMP_COUNT; k++)
+    {
+        uint8_t step = ver_step;
+
+        ctl_key_press(sw_code(k));
+        ok = ok && !ver_paused && ver_step == step && display == VER_SHOWN(3) && stomp_leds_but(3);
+        ctl_key_release(sw_code(k));
+        ok = ok && ver_step == step && display == VER_SHOWN(3);
+    }
+
+    CHECK(ok);
+
+    // Switch 10 lights every LED and display segment while held (user's request), the
+    // build still showing under it.
+    ctl_key_press(sw_code(STOMP_COUNT));
+    CHECK(lamp == HAL_LAMP_ALL_ON && ver_paused && display == VER_SHOWN(3));
+    ticks(VER_STEP_TICKS * VER_END_STEP);
+    CHECK(lamp == HAL_LAMP_ALL_ON && display == VER_SHOWN(3));
+    ctl_key_release(sw_code(STOMP_COUNT));
+    CHECK(lamp == HAL_LAMP_NORMAL && !ver_paused);
+
+    // After the build, the blank, the lead-in, then the scroll.
     ticks(VER_STEP_TICKS * VER_ITEM_STEPS);
-    CHECK(display == 0 && blank == 7 && dots == 0);
+    CHECK(display == 0 && blank == 7 && dots == 0 && stomp_leds_but(-1));
     ticks(VER_STEP_TICKS * VER_ITEM_STEPS);
     CHECK(display == 0 && blank == 7 && dots == 0x01);
     ticks(VER_STEP_TICKS * VER_LEAD_FRAMES * VER_SCROLL_STEPS);
-    CHECK(display == SHOWN_TEXT(HAL_TEXT_SCROLL) && stomp_leds_but(0));
+    CHECK(display == SHOWN_TEXT(HAL_TEXT_SCROLL) && stomp_leds_but(-1));
     CHECK(midi_len == 0 && cfg_changed == 0 && mode == MODE_CONFIG && cfg_page == PAGE_VERSION);
 
     // DOWN while a switch is held leaves page 8; the release then does nothing.
@@ -3993,9 +3997,10 @@ static int parse_dump(int from)
     dump_bank_of = d[6];
     d += 7;
     dump_put(NP_CHANNEL, d[0]);
-    dump_put(NP_VERSION, d[1] | ((d[4] & 1) << 7));
-    dump_put(NP_VERSION + 1, d[2] | ((d[4] & 2) << 6));
-    dump_put(NP_VERSION + 2, d[3] | ((d[4] & 4) << 5));
+    dump_put(NP_VERSION, d[1]);
+    dump_put(NP_VERSION + 1, d[2]);
+    dump_put(NP_PATCH, d[3]);
+    dump_put(NP_VERSION + 2, d[4]);
     dump_put(NP_BANK, d[5]);
     dump_put(NP_BANKS, d[6]);
     dump_put(NP_LEVEL, d[7]);
@@ -4044,7 +4049,7 @@ static int parse_dump(int from)
 }
 
 // The number of parameters in a dump.
-#define DUMP_PARAMS (1 + 3 + 2 + 1 + 3 + 7 * STOMP_COUNT + 4 + 6 + 4)
+#define DUMP_PARAMS (1 + 4 + 2 + 1 + 3 + 7 * STOMP_COUNT + 4 + 6 + 4)
 
 // Ask for a dump of bank b (0 the bank in use) and run it (giving up after n ticks),
 // with room in MIDI OUT for it.
@@ -4091,8 +4096,8 @@ static void test_midi_config(void)
     CHECK(dump_values[NP_BANK] == 1 && dump_values[NP_BANKS] == BANK_COUNT);
     CHECK(dump_values[NP_BANK_PC] == 127 && dump_values[NP_BANK_PC_ON] == 0);
     CHECK(dump_values[NP_CHANNEL] == MIDI_CHANNEL && dump_values[NP_LEVEL] == led_level);
-    CHECK(dump_values[NP_VERSION] == fw_version[0] && dump_values[NP_VERSION + 1] == fw_version[1] &&
-          dump_values[NP_VERSION + 2] == fw_version[2]);
+    CHECK(dump_values[NP_VERSION] == FW_VERSION_MAJOR && dump_values[NP_VERSION + 1] == FW_VERSION_MINOR &&
+          dump_values[NP_PATCH] == FW_VERSION_PATCH && dump_values[NP_VERSION + 2] == FW_VERSION_BUILD);
     CHECK(dump_values[NP_MODE + 3] == PM_MOM_INV && dump_values[NP_MODE] == pedal_mode_get(0));
     CHECK(dump_values[NP_TYPE + 4] == MT_NOTE && dump_values[NP_NUM + 4] == 60 && dump_values[NP_ON + 4] == 100 &&
           dump_values[NP_OFF + 4] == 30);
@@ -6063,8 +6068,8 @@ static void midi_in_bytes(const uint8_t *b, int n)
 }
 
 // The reply to an Identity Request at midi_log[at]: F0 7E <channel - 1> 06 02, the
-// non-commercial ID 7D, family "FC", member "10", the version (00 00, then major and
-// minor, bits 0-6), F7.
+// non-commercial ID 7D, family "FC", member "10", the version (major, minor, patch,
+// build), F7.
 static int identity_reply_at(int at, uint8_t ch)
 {
     static const uint8_t head[10] = { 0xF0, 0x7E, 0, 0x06, 0x02, 0x7D, 0x46, 0x43, 0x31, 0x30 };
@@ -6083,8 +6088,8 @@ static int identity_reply_at(int at, uint8_t ch)
         }
     }
 
-    return midi_log[at + 10] == 0 && midi_log[at + 11] == 0 &&
-           midi_log[at + 12] == (fw_version[0] & 0x7F) && midi_log[at + 13] == (fw_version[1] & 0x7F) &&
+    return midi_log[at + 10] == FW_VERSION_MAJOR && midi_log[at + 11] == FW_VERSION_MINOR &&
+           midi_log[at + 12] == FW_VERSION_PATCH && midi_log[at + 13] == FW_VERSION_BUILD &&
            midi_log[at + 14] == 0xF7;
 }
 

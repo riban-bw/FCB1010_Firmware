@@ -1,17 +1,21 @@
 # Build hook: check the firmware code size against the ROM size and record it in the
-# documentation. Usage: check_size.py <raw image .bin> <rom size in bytes> <docs/building.md>
-# Fails (exit 1) if the code does not fit. Rewrites the size sentence ("The code
+# documentation. Usage: check_size.py <raw image .bin> <rom size in bytes> [docs/building.md]
+# Fails (exit 1) if the code does not fit; without the documentation file it only checks. Rewrites the size sentence ("The code
 # is about N KB (N bytes at the last build), so it needs a N KB or larger chip") only when
 # the numbers change, and warns if that sentence is missing.
 import os
 import re
 import sys
 
-image, rom_size, readme = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+image, rom_size = sys.argv[1], int(sys.argv[2])
+readme = sys.argv[3] if len(sys.argv) > 3 else None
 size = os.path.getsize(image)
 
 if size > rom_size:
     sys.exit("firmware size: %d bytes is over the %d byte ROM by %d" % (size, rom_size, size - rom_size))
+
+if readme is None:
+    sys.exit(0)
 
 # Smallest standard EPROM that holds it (8 KB 2764 upwards).
 chip = 8192

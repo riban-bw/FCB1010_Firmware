@@ -37,7 +37,7 @@ The settings out of the box (footswitches 3 to 9 and banks 2 to 29 left out here
     ...
     { "bank": 30, ... }
   ],
-  "firmware": "00.03.00"
+  "firmware": "1.7.0 build 12"
 }
 ```
 
@@ -50,7 +50,7 @@ The settings out of the box (footswitches 3 to 9 and banks 2 to 29 left out here
 | `global` | The settings shared by every bank (see below). Optional: a file without it leaves them as they are |
 | `bank` | The bank in use when the file was saved. Ignored when loading: the pedal stays on the bank it is on |
 | `banks` | One entry per bank, in any order, each bank at most once (see below). A bank not in the file is left as it is |
-| `firmware` | The firmware version the settings were read from, as major.minor.build, major and minor in decimal and the build in hex, as the pedal shows it (`"00.03.00"`). Only written when the settings came from a Read of the pedal; ignored when loading |
+| `firmware` | The firmware version the settings were read from, as major.minor.patch, then the build (`"1.7.0 build 12"`). Only written when the settings came from a Read of the pedal; ignored when loading |
 
 Each bank:
 

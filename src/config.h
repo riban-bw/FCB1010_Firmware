@@ -90,9 +90,9 @@
 // SCROLL_FRAME_MS (ten frames, so
 // power-on takes 10 x SCROLL_FRAME_MS, the start-up settling included). Power-on then
 // goes to run mode. Page 8 then shows the firmware version, each part (major, minor,
-// build) for VERSION_SHOW_MS, then a blank display for the same time, and repeats.
+// patch, build) for VERSION_SHOW_MS, then a blank display for the same time, and repeats.
 // Both are multiples of 50, SCROLL_FRAME_MS at least 100, and 10 x SCROLL_FRAME_MS +
-// 4 x VERSION_SHOW_MS at most 12750. Smaller SCROLL_FRAME_MS scrolls faster (200:
+// 5 x VERSION_SHOW_MS at most 12750. Smaller SCROLL_FRAME_MS scrolls faster (200:
 // power-on in 2 seconds).
 #ifndef SCROLL_FRAME_MS
 #define SCROLL_FRAME_MS           200
